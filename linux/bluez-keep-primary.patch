@@ -1,0 +1,32 @@
+--- a/src/shared/gatt-client.c
++++ b/src/shared/gatt-client.c
+@@ -1200,6 +1200,29 @@
+ 		DBG(client, "start: 0x%04x, end: 0x%04x, uuid: %s",
+ 				start, end, uuid_str);
+ 
++		/* Some devices (e.g. the KODAK SlideTag) answer the secondary
++		 * service discovery with their primary services as well. Don't
++		 * let that turn a known primary service into a secondary one.
++		 */
++		if (!primary) {
++			struct gatt_db_attribute *svc;
++			uint16_t svc_start, svc_end;
++			bool svc_primary;
++			bt_uuid_t svc_uuid;
++
++			svc = gatt_db_get_service(client->db, start);
++			if (svc && gatt_db_attribute_get_service_data(svc,
++						&svc_start, &svc_end,
++						&svc_primary, &svc_uuid) &&
++					svc_primary && svc_start == start &&
++					svc_end == end &&
++					!bt_uuid_cmp(&svc_uuid, &uuid)) {
++				DBG(client, "Ignoring secondary duplicate of "
++						"primary service 0x%04x", start);
++				continue;
++			}
++		}
++
+ 		/* Store the service */
+ 		attr = gatt_db_insert_service(client->db, start, &uuid, primary,
+ 							end - start + 1);
