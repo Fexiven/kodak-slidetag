@@ -29,6 +29,15 @@ Send photos to the **KODAK SlideTag** (KODAK Memory Link) e-paper tag straight f
 
 Deleting photos, clearing the screen, troubleshooting options and the log are under **Tag settings and help**.
 
+## Firmware update
+
+**Tag settings and help → Firmware update** downloads the latest official firmware from the Memory Link server, checks it, and installs it over Bluetooth (Nordic Secure DFU).
+
+- **At your own risk.** An interrupted or failed update could leave the tag unusable. Keep the tag close and the page open.
+- Unlink the tag from Apple Find My or Google Find Hub first, and make sure its battery is above 20%.
+- The page may offer a version that Kodak has switched off in its own app. It says so when that's the case.
+- Tested on one real tag, from 1.0.27 to 1.0.30, with the page's Bluetooth calls passed through BlueZ rather than Chrome's own Bluetooth. The automatic restart used from 1.0.29 on has only been simulated.
+
 ## Linux
 
 The SlideTag firmware answers both of BlueZ's service-discovery requests (primary and secondary) with the same service. BlueZ stores the second answer and marks the service as *secondary*. Chrome hides secondary services from web pages, so the page connects but then says the service isn't found. Android, Windows and macOS don't have this problem.

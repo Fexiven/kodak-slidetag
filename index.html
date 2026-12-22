@@ -165,6 +165,22 @@
     </div>
     <p class="hint">Clearing the screen keeps saved photos. The clock syncs by itself when you connect.</p>
 
+    <h3>Firmware update</h3>
+    <button id="fwCheckBtn">Check for update</button>
+    <div id="fwPanel" hidden>
+      <p id="fwTitle" style="margin:10px 0 4px;font-weight:600"></p>
+      <p class="hint" id="fwNotes" style="white-space:pre-line"></p>
+      <p class="hint" id="fwHeld" style="margin-top:8px" hidden>Kodak has this update switched off in its own app at the moment, so it may not be final.</p>
+      <ol class="hint" style="padding-left:20px">
+        <li>Unlink the tag from Apple Find My or Google Find Hub, and make sure its battery is above 20%.</li>
+        <li>Connect the tag, then prepare it:<br><button class="dev" id="fwRebootBtn">Prepare tag</button></li>
+        <li>Install, choosing <b>EH-TEST-FF</b> when the browser asks:<br><button id="fwInstallBtn">Install update</button></li>
+      </ol>
+      <p class="hint">EH-TEST-FF not listed? Press the tag's button 5 times to turn it off, then once to turn it on, and press Install again.</p>
+      <progress id="fwProg" value="0" max="1" aria-label="Firmware update progress" hidden></progress>
+      <p class="status" id="fwStatus" role="status"></p>
+    </div>
+
     <h3>Delete saved photos</h3>
     <div class="row">
       <label>Positions <input type="text" id="delSlots" placeholder="e.g. 1,3,5-7" size="12"></label>
@@ -642,13 +658,13 @@ const ops = {
 };
 
 async function run(name, fn, el = $('toolStatus')) {
-  statusEl = el; ['toolStatus', 'sendStatus'].forEach(id => $(id) !== el && setStatus($(id), ''));
+  statusEl = el; ['toolStatus', 'sendStatus', 'fwStatus'].forEach(id => $(id) !== el && setStatus($(id), ''));
   busy = true; stopFlag = false; updateButtons(); $('prog').value = 0;
   setStatus(el, name + '…');
   try { await fn(); setStatus(el, 'Done ✓', 'ok'); }
   catch (e) {
     log('Error: ' + e.message);
-    const lost = /Disconnected|Not connected|No reply|GATT|network/i.test(e.message);
+    const lost = el !== $('fwStatus') && /Disconnected|Not connected|No reply|GATT|network/i.test(e.message);
     setStatus(el, lost ? 'Lost the tag. Move closer, press its button and connect again.' : e.message, 'err');
   }
   finally { busy = false; updateButtons(); }
@@ -693,6 +709,164 @@ $('connectBtn').onclick = () => run('Connecting', connectTag, $('sendStatus'));
 $('disconnectBtn').onclick = () => device && device.gatt.disconnect();
 $('stopBtn').onclick = () => { stopFlag = true; rejectWaiters('Stopped'); };
 
+// ===== firmware update (Nordic Secure DFU, the same way the Memory Link app does it) =====
+const FW_API = 'https://kodakmemorylink.retopro.co/api/firmware/latest';
+const FW_MODEL = 'EH_QD_XT_T015D004_6_'; // hardware this page knows; refuse anything else
+const DFU_SVC = 0xfe59, DFU_CTRL = '8ec90001-f315-4f60-9fb8-838830daea50', DFU_DATA = '8ec90002-f315-4f60-9fb8-838830daea50';
+let fw = null, installing = false, fwNext = ''; // fw = { version, dat, bin } once downloaded and verified
+
+const CRC_T = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n; });
+function crc32(b, crc = 0) { crc = ~crc; for (const x of b) crc = CRC_T[(crc ^ x) & 255] ^ (crc >>> 8); return ~crc >>> 0; }
+function crc16(b) { let c = 0; for (const x of b) { c ^= x << 8; for (let k = 0; k < 8; k++) c = (c & 0x8000 ? (c << 1) ^ 0x1021 : c << 1) & 0xffff; } return c; }
+const le32 = v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); const i = x.findIndex((v, k) => v !== y[k]); return i >= 0 && x[i] > y[i]; };
+
+async function unzip(buf) {
+  const v = new DataView(buf), files = {};
+  let e = buf.byteLength - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('The update file is not a valid zip');
+  let p = v.getUint32(e + 16, true);
+  for (let n = v.getUint16(e + 10, true); n > 0; n--) {
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nameLen = v.getUint16(p + 28, true), at = v.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(new Uint8Array(buf, p + 46, nameLen));
+    const raw = new Uint8Array(buf, at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true), size);
+    files[name] = method === 0 ? raw
+      : new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    p += 46 + nameLen + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  return files;
+}
+async function downloadFirmware() {
+  const get = async url => { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(`Download failed (${r.status})`); return r; };
+  const meta = await (await get(FW_API)).json();
+  if (!meta.filename.startsWith(FW_MODEL)) throw new Error('The latest firmware is for different hardware, so this page will not install it.');
+  const zip = await (await get(meta.downloadUrl)).arrayBuffer();
+  const sha = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', zip))).replace(/ /g, '').toLowerCase();
+  if (sha !== meta.checksumSha256.toLowerCase()) throw new Error('The downloaded update is damaged (checksum does not match). Try again.');
+  const files = await unzip(zip), dat = files['firmware.dat'], bin = files['firmware.bin'];
+  // The 24-byte .dat carries a CRC-16 of the image at 14 and its size at 20.
+  const d = dat && new DataView(dat.buffer, dat.byteOffset, dat.byteLength);
+  if (!bin || !d || d.byteLength !== 24 || d.getUint32(20, true) !== bin.length || d.getUint16(14, true) !== crc16(bin))
+    throw new Error('The update file is not in the expected format, so it will not be installed.');
+  return { version: meta.version, notes: meta.notes, held: meta.updatesEnabled === false, dat, bin };
+}
+
+async function dfuInstall({ dat, bin }, onProgress) {
+  const dev = await navigator.bluetooth.requestDevice({ filters: [{ name: 'EH-TEST-FF' }, { services: [DFU_SVC] }], optionalServices: [DFU_SVC] });
+  let lost = false, waiting = null, packet = 244;
+  dev.addEventListener('gattserverdisconnected', () => { lost = true; waiting?.rej(new Error('The tag disconnected')); });
+  log(`DFU: connecting to ${dev.name}`);
+  const svc = await (await dev.gatt.connect()).getPrimaryService(DFU_SVC);
+  const ctrl = await svc.getCharacteristic(DFU_CTRL), data = await svc.getCharacteristic(DFU_DATA);
+  ctrl.addEventListener('characteristicvaluechanged', e => {
+    const v = e.target.value;
+    if (v.byteLength >= 3 && v.getUint8(0) === 0x60 && waiting?.op === v.getUint8(1)) waiting.res(v);
+  });
+  await ctrl.startNotifications();
+  const req = async (name, bytes, timeout = 30000) => {
+    if (lost) throw new Error('The tag disconnected');
+    let timer;
+    const reply = new Promise((res, rej) => {
+      waiting = { op: bytes[0], res, rej };
+      timer = setTimeout(() => rej(new Error(`No reply to ${name}`)), timeout);
+    });
+    reply.catch(() => {});
+    try {
+      await ctrl.writeValueWithResponse(Uint8Array.from(bytes));
+      const v = await reply;
+      if (v.getUint8(2) !== 1) throw new Error(`The tag refused: ${name} (code ${hex(new Uint8Array(v.buffer, v.byteOffset + 2, v.byteLength - 2))})`);
+      return v;
+    } finally { clearTimeout(timer); waiting = null; }
+  };
+  const select = async type => { const v = await req('select', [6, type]); return { max: v.getUint32(3, true), offset: v.getUint32(7, true), crc: v.getUint32(11, true) }; };
+  // Send bytes from..to as one object. It is executed only if the tag's own checksum agrees.
+  const sendObject = async (type, src, from, to, crcBefore) => {
+    const want = crc32(src.subarray(from, to), crcBefore);
+    for (let attempt = 1; ; attempt++) {
+      await req('create', [1, type, ...le32(to - from)]);
+      if (type === 2) await sleep(from === 0 ? 400 : 0); // the app waits here while flash is erased
+      let why = '';
+      try {
+        for (let i = from; i < to; i += packet) {
+          await data.writeValueWithoutResponse(src.slice(i, Math.min(to, i + packet)));
+          if (type === 2) { onProgress(Math.min(to, i + packet) / src.length); await sleep(+$('chunkDelay').value); }
+        }
+      } catch (e) { why = e.message; }
+      if (!why) {
+        const v = await req('checksum', [3], 300000), offset = v.getUint32(3, true), crc = v.getUint32(7, true);
+        if (offset === to && crc === want) break;
+        why = `got ${offset} of ${to} bytes`;
+      }
+      log(`DFU: block at ${from} failed (${why}), try ${attempt}`);
+      if (lost || attempt >= 4) throw new Error('The transfer kept failing. Move closer and try again.');
+      packet = 20; // smaller packets work on every connection
+    }
+    await req('execute', [4], 60000);
+    return want;
+  };
+  try {
+    if (dat.length > (await select(1)).max) throw new Error('The tag does not accept this update');
+    await req('set notifications', [2, 0, 0]);
+    await sendObject(1, dat, 0, dat.length, 0);
+    const st = await select(2);
+    if (!st.max) throw new Error('The tag does not accept this update');
+    let at = 0, crc = 0;
+    if (st.offset && st.offset <= bin.length && crc32(bin.subarray(0, st.offset)) === st.crc) { // continue an interrupted update
+      if (st.offset % st.max === 0) await req('execute', [4]).catch(e => log('DFU: ' + e.message));
+      at = st.offset - st.offset % st.max; crc = crc32(bin.subarray(0, at));
+      log(`DFU: continuing from ${at}`);
+    }
+    log(`DFU: sending ${bin.length} bytes in blocks of ${st.max}`); // SlideTag reports 0x10000000: one block
+    for (; at < bin.length; at += st.max) {
+      const to = Math.min(bin.length, at + st.max);
+      try { crc = await sendObject(2, bin, at, to, crc); }
+      catch (e) { if (to === bin.length && lost && /disconnected/.test(e.message)) throw new Error('The tag disconnected at the very end. Check its version before trying again.'); throw e; }
+    }
+  } finally { if (dev.gatt.connected) dev.gatt.disconnect(); }
+}
+
+$('fwCheckBtn').onclick = () => run('Checking', async () => {
+  fw = null; $('fwPanel').hidden = true;
+  fw = await downloadFirmware();
+  const have = info.Firmware;
+  if (have && !newer(fw.version, have)) { fw = null; throw new Error(`Your tag is up to date (${have}).`); }
+  $('fwTitle').textContent = `Version ${fw.version}` + (have ? ` (your tag has ${have})` : '');
+  $('fwNotes').textContent = fw.notes || ''; $('fwHeld').hidden = !fw.held;
+  $('fwPanel').hidden = false;
+});
+$('fwRebootBtn').onclick = () => run('Preparing', async () => {
+  const battery = parseInt(info.Battery);
+  if (battery <= 20) throw new Error('The battery is 20% or below. Replace it first.');
+  const r = await command('status', statusOrder());
+  if (r.length < 12) throw new Error('Could not check whether the tag is linked to a tracker network, so the update was not started.');
+  if (r[11]) throw new Error('This tag is linked to Apple Find My or Google Find Hub. Unlink it there first.');
+  // From 1.0.29 the tag restarts into update mode by itself. Older ones must first leave album/slideshow mode
+  // (the app saves a white image for that) and are then switched off and on by hand.
+  const auto = info.Firmware && !newer('1.0.29', info.Firmware);
+  if (auto) await command('restart', rebootOrder(0), 3000).catch(() => {}); // it drops the connection while restarting
+  else await transfer(new Uint8Array(W * H).fill(1), 0, () => confirmOrder(MODE.SHOW, ACT.SAVE, 0));
+  fwNext = auto ? 'The tag is restarting in update mode. Now press Install update.'
+    : "Now press the tag's button 5 times to turn it off, then once to turn it on. Then press Install update.";
+}, $('fwStatus')).then(() => { if ($('fwStatus').classList.contains('ok')) setStatus($('fwStatus'), fwNext, 'ok'); });
+$('fwInstallBtn').onclick = () => {
+  if (!confirm(`Install firmware ${fw.version}?\n\nKeep the tag next to this device and leave this page open. An interrupted update could leave the tag unusable. This is an unofficial tool, so you do this at your own risk.`)) return;
+  run('Installing', async () => {
+    let lock; installing = true; updateButtons();
+    try {
+      navigator.wakeLock?.request('screen').then(l => lock = l).catch(() => {});
+      await dfuInstall(fw, f => { $('fwProg').value = f; setStatus($('fwStatus'), f < 1 ? `Installing… ${Math.floor(f * 100)}%. Don't close this page.` : "Finishing, this can take a minute. Don't close this page."); });
+    } catch (e) {
+      if (e.name === 'NotFoundError') throw new Error('No tag chosen. Nothing was installed.');
+      throw e;
+    } finally { installing = false; lock?.release(); }
+    log('DFU: complete');
+  }, $('fwStatus')).then(() => {
+    if ($('fwStatus').classList.contains('ok')) setStatus($('fwStatus'), 'Update sent ✓ Wait for the tag to restart, then connect and send a photo.', 'ok');
+  });
+};
+addEventListener('beforeunload', e => { if (installing) e.preventDefault(); });
+
 function updateButtons() {
   const conn = !!wChar, n = photos.length, m = mode();
   $('connectBtn').disabled = !navigator.bluetooth || busy;
@@ -704,6 +878,8 @@ function updateButtons() {
   const what = isSet(m) ? `${n} photo${n === 1 ? '' : 's'}` : { show: 'photo', countdown: 'countdown', calendar: 'calendar' }[m];
   $('sendBtn').textContent = !n ? 'Add a photo first' : conn ? `Send ${what}` : `Connect and send ${what}`;
   $('sendBtn').disabled = !navigator.bluetooth || busy || !n;
+  $('fwCheckBtn').disabled = $('fwInstallBtn').disabled = !navigator.bluetooth || busy;
+  $('fwProg').hidden = !installing;
   const sending = busy && statusEl === $('sendStatus');
   $('stopBtn').hidden = $('prog').hidden = !sending;
 }
