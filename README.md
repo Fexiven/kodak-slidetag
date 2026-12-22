@@ -8,7 +8,7 @@ Send photos to the **KODAK SlideTag** (KODAK Memory Link) e-paper tag straight f
 
 - Show a photo now, or save it to the tag
 - Album and slideshow (multiple slots, slideshow interval)
-- Countdown and calendar modes
+- Countdown and calendar modes, with a live preview of where the tag draws the number or date
 - Delete one or all saved images, clear the screen to white
 - Find the tag (beep), sync the clock, reboot it
 - Six-colour E6 dithering (Floyd–Steinberg, Atkinson or none) with a preview

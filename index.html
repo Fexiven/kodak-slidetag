@@ -128,7 +128,7 @@
     </div>
     <div class="row" data-for="countdown">
       <label>Count down to <input type="date" id="cdDate"></label>
-      <label>Number style <select id="cdLayout"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
+      <label>Number style <select id="cdLayout"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
     </div>
     <div class="row" data-for="calendar">
       <label>Date style <select id="calLayout"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
@@ -388,7 +388,7 @@ function render() {
   $('addMore').hidden = photos.length >= 12;
   $('earlierBtn').hidden = photos.length < 2;
   $('earlierBtn').disabled = selected === 0;
-  if (p) { drawIdx(outCtx, p.idx); $('fit').value = p.fit; $('dither').value = p.dither; }
+  if (p) { drawPreview(); $('fit').value = p.fit; $('dither').value = p.dither; }
   $('thumbs').replaceChildren(...photos.map((q, i) => {
     const b = document.createElement('button'), c = document.createElement('canvas');
     c.width = W; c.height = H; drawIdx(c.getContext('2d'), q.idx);
@@ -444,8 +444,8 @@ const MODE_HINT = {
   show: 'Shows the selected photo now, without saving it on the tag.',
   album: 'Saves all your photos. Double-press the button on the tag to switch between them.',
   slideshow: 'Saves all your photos. The tag changes photo by itself at midnight.',
-  countdown: 'Shows the days left on top of the selected photo.',
-  calendar: "Shows today's date on top of the selected photo.",
+  countdown: 'Shows the days left on top of the selected photo. The preview shows where; the lettering differs slightly.',
+  calendar: "Shows today's date on top of the selected photo. The preview shows where; the lettering differs slightly.",
 };
 const mode = () => document.querySelector('[name=mode]:checked').value;
 const isSet = m => m === 'album' || m === 'slideshow';
@@ -453,10 +453,88 @@ function renderMode() {
   $('modeHint').textContent = MODE_HINT[mode()];
   document.querySelectorAll('[data-for]').forEach(el => el.hidden = !el.dataset.for.split(' ').includes(mode()));
   $('startRow').hidden = $('wipe').checked;
+  drawPreview();
   updateButtons();
 }
 document.querySelectorAll('[name=mode]').forEach(r => r.onchange = renderMode);
 $('wipe').onchange = renderMode;
+['calLayout', 'cdLayout', 'cdDate'].forEach(id => $(id).oninput = drawPreview);
+
+// ----- calendar / countdown preview -----
+// The tag draws the date or number itself. Positions, sizes, spacing and colours below are the firmware's own;
+// the letter shapes are look-alikes from the system fonts, stretched to the firmware's glyph sizes.
+const TAG_FACE = {
+  serif: "400 100px Georgia, 'Times New Roman', serif",
+  sans: "400 100px 'Gill Sans', Calibri, 'Segoe UI', sans-serif",
+  cond: "700 100px Oswald, Impact, 'Arial Narrow', 'Roboto Condensed', sans-serif",
+  slab: "900 100px 'Rockwell Extra Bold', Rockwell, Georgia, serif",
+};
+const TAG_FONT = Object.fromEntries(Object.entries({
+  serifL: ['serif', '062x96 147x94 264x94 362x96 466x95 559x96 663x96 764x94 852x96 964x96'],
+  serifS: ['serif', '016x24 112x24 216x24 315x24 416x24 514x24 616x24 716x23 813x24 916x24 A26x24 B24x24 C24x25 D27x24 E21x24 F18x24 G26x25 J16x35 L21x24 M33x24 N29x24 O27x25 P20x24 R24x24 S15x25 T24x25 U27x24 V27x24 Y28x24'],
+  sansS: ['sans', '016x22 113x22 214x22 314x22 416x22 513x22 614x22 714x22 815x22 914x22 A20x22 B15x22 C18x22 D18x22 E13x22 F13x22 G19x22 J10x22 L12x22 M22x22 N17x22 O22x22 P14x22 R16x22 S14x22 T17x22 U18x22 V20x22 Y19x22'],
+  condM: ['cond', '045x84 128x81 245x82 344x84 449x81 544x83 645x83 738x81 844x83 944x83'],
+  condL: ['cond', '057x109 136x105 258x107 358x109 463x105 556x107 658x109 750x105 858x109 958x109'],
+  condXL: ['cond', '060x113 138x109 261x111 360x113 465x109 558x111 660x113 752x109 860x113 960x113'],
+  condXXL: ['cond', '066x125 142x122 267x123 366x125 472x122 565x124 667x125 758x122 866x125 967x125'],
+  condS: ['cond', '013x25 18x24 214x25 313x25 414x24 513x24 613x25 711x24 813x25 914x25 A15x24 B15x24 C15x25 D14x24 E11x24 F10x24 G15x25 J9x25 L11x24 M17x24 N13x24 O15x25 P14x24 R15x24 S14x25 T13x24 U14x24 V14x24 Y15x24'],
+  slabL: ['slab', '098x101 161x97 290x99 396x101 494x97 590x101 693x101 783x98 895x101 993x101'],
+  slabS: ['slab', '021x23 113x22 221x22 321x23 420x22 520x23 620x23 719x22 821x23 920x23 A24x22 B24x22 C21x23 D26x22 E20x22 F20x22 G26x23 J21x23 L21x22 M34x22 N26x22 O25x23 P23x22 R25x23 S20x22 T24x22 U23x23 V23x22 Y23x22'],
+  slabM: ['slab', '058x60 136x58 254x59 356x60 455x58 554x60 655x60 749x58 856x60 955x60'],
+}).map(([name, [face, sizes]]) => [name, { face, size: Object.fromEntries(sizes.split(' ').map(s => [s[0], s.slice(1).split('x').map(Number)])) }]));
+const INK = { black: 0, white: 1, yellow: 2, red: 3, blue: 5 };
+// Each item: [text, font, x, y, width, height, letter spacing, colour]; the text is centred in that box.
+const CALENDAR_STYLES = [
+  (d, m, y) => [...[...m + y].map((c, i) => [c, 'condS', [17, 46, 75, 115, 143, 171, 200][i], 23, 23, 44, 0, 'black']),
+    [d[0], 'condXL', 17, 72, 101, 146, 0, 'red'], [d[1], 'condXL', 122, 72, 101, 146, 0, 'red']],
+  (d, m, y) => [[m, 'sansS', 24, 22, 192, 35, 5, 'black'], [d, 'condXL', 24, 42, 192, 145, 8, 'black'], [y, 'sansS', 24, 193, 192, 30, 1, 'white']],
+  (d, m, y) => [[`${m} ${y}`, 'slabS', 18, 45, 204, 35, 2, 'yellow'], [d, 'slabL', 12, 74, 216, 128, 2, 'blue']],
+  (d, m, y) => [[d, 'slabL', 16, 14, 208, 116, 2, 'white'], [`${m} ${y}`, 'slabS', 24, 180, 192, 53, 2, 'white']],
+  (d, m, y) => [[m, 'sansS', 54, 34, 132, 32, 5, 'yellow'], [d, 'serifL', 28, 63, 184, 118, 8, 'yellow'], [y, 'sansS', 56, 177, 128, 32, 1, 'yellow']],
+  (d, m, y) => [[m, 'serifS', 16, 21, 70, 12, 1, 'yellow'], [y, 'serifS', 149, 21, 84, 12, 1, 'yellow'], [d, 'condXXL', 24, 66, 192, 150, 8, 'blue']],
+];
+const COUNTDOWN_STYLES = [
+  n => [[n, 'condL', 0, 48, 240, 112, n.length > 1 ? 10 : 0, 'black']],
+  n => [[n, 'slabM', 0, 82, 240, 74, 2, 'red']],
+  n => [[n, 'condM', 0, 74, 240, 88, 6, 'white']],
+  n => [[n, 'condM', 0, 76, 240, 88, 6, 'red']],
+];
+function drawTagText(ctx, [text, fontName, x, y, w, h, gap, colour]) {
+  const { face, size } = TAG_FONT[fontName], chars = [...text];
+  const width = chars.reduce((sum, c, i) => sum + (c === ' ' ? 8 + gap : size[c][0] + (i < chars.length - 1 ? gap : 0)), 0);
+  const height = Math.max(...chars.filter(c => c !== ' ').map(c => size[c][1]));
+  let at = x + Math.max(0, w - width >> 1);
+  const top = y + Math.max(0, h - height >> 1);
+  ctx.save();
+  ctx.font = TAG_FACE[face]; ctx.fillStyle = `rgb(${PALETTE.find(p => p.code === INK[colour]).app})`;
+  for (const c of chars) {
+    if (c === ' ') { at += 8 + gap; continue; }
+    const [cw, ch] = size[c], b = ctx.measureText(c);
+    const sx = cw / (b.actualBoundingBoxLeft + b.actualBoundingBoxRight), sy = ch / (b.actualBoundingBoxAscent + b.actualBoundingBoxDescent);
+    ctx.setTransform(sx, 0, 0, sy, at + b.actualBoundingBoxLeft * sx, top + b.actualBoundingBoxAscent * sy);
+    ctx.fillText(c, 0, 0);
+    at += cw + gap;
+  }
+  ctx.restore();
+}
+function tagOverlay(now = new Date()) {
+  if (mode() === 'calendar') {
+    const month = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ')[now.getMonth()];
+    return CALENDAR_STYLES[$('calLayout').value - 1](String(now.getDate()).padStart(2, '0'), month, String(now.getFullYear()));
+  }
+  if (mode() === 'countdown' && $('cdDate').value) {
+    const [y, m, d] = $('cdDate').value.split('-').map(Number);
+    const days = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
+    if (days > 0) return COUNTDOWN_STYLES[$('cdLayout').value - 1](String(Math.min(days, 9999)));
+  }
+  return [];
+}
+function drawPreview() {
+  const p = photos[selected];
+  if (!p) return;
+  drawIdx(outCtx, p.idx);
+  tagOverlay().forEach(item => drawTagText(outCtx, item));
+}
 
 // ===== BLE transport =====
 
