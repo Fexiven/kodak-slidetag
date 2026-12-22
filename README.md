@@ -23,9 +23,11 @@ Send photos to the **KODAK SlideTag** (KODAK Memory Link) e-paper tag straight f
 
 ## Usage
 
-1. Open the page and press the button on the SlideTag to wake it.
-2. Click **Connect** and choose the tag (it advertises as `MS01…`).
-3. Pick a photo, choose Fit and Colour style, then press **Show on tag**, or save photos in step 3.
+1. Open the page and choose one or more photos.
+2. Choose what the tag should do: show a photo, album, slideshow, countdown or calendar.
+3. Press the button on the SlideTag to wake it, then click **Connect and send** and choose the tag (it advertises as `MS01…`).
+
+Deleting photos, clearing the screen, troubleshooting options and the log are under **Tag settings and help**.
 
 ## Linux
 
