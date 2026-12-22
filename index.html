@@ -223,6 +223,10 @@ const info = {};
 // Android, Windows and macOS (confirmed working). BlueZ (Linux/ChromeOS) marks it secondary, because the
 // firmware also answers secondary-service discovery, so Chrome hides it unless BlueZ is patched.
 const UA = navigator.userAgent;
+// iPhone/iPad browsers with Web Bluetooth (e.g. Bluefy) sit on Apple's Bluetooth: writes longer than the
+// connection allows (often 182 bytes) are dropped, and only simple device filters are safe.
+const IOS = /iPhone|iPad|iPod/i.test(UA) || (/Macintosh/i.test(UA) && navigator.maxTouchPoints > 1);
+const MAX_WRITE = IOS ? 180 : 244;
 const NO_SECONDARY = !/Android/i.test(UA) && /Linux|CrOS/i.test(UA);
 const PLATFORM_MSG = 'On Linux, Chrome can only reach the SlideTag after a small BlueZ fix (see the Linux section of the README on GitHub): the tag\'s firmware confuses BlueZ, so Chrome can\'t see its service. ChromeOS isn\'t supported. Android, macOS and Windows work as they are.';
 
@@ -489,14 +493,18 @@ function waitReply(op, timeout) {
   });
 }
 function rejectWaiters(msg) { const ws = waiters; waiters = []; ws.forEach(w => w.rej(new Error(msg))); }
+// Older Web Bluetooth implementations only have the original writeValue().
+function writeChar(c, part, withResponse) {
+  const fn = withResponse ? 'writeValueWithResponse' : 'writeValueWithoutResponse';
+  return c[fn] ? c[fn](part) : c.writeValue(part);
+}
 async function writeRaw(bytes) {
-  const n = Math.max(20, Math.min(262, +$('chunk').value || 244)), d = +$('chunkDelay').value, resp = $('withResp').checked;
+  const n = Math.max(20, Math.min(262, +$('chunk').value || MAX_WRITE)), d = +$('chunkDelay').value, resp = $('withResp').checked;
   for (let i = 0; i < bytes.length; i += n) {
     if (stopFlag) throw new Error('Stopped');
     if (!wChar) throw new Error('Not connected');
-    const part = bytes.subarray(i, i + n);
-    if (resp || !wChar.writeValueWithoutResponse) await wChar.writeValueWithResponse(part);
-    else await wChar.writeValueWithoutResponse(part);
+    const part = bytes.slice(i, i + n);
+    await writeChar(wChar, part, resp);
     if (d) await sleep(d);
   }
 }
@@ -541,6 +549,7 @@ async function transfer(idx, slot, confirmFrame, label = '') {
 async function connect() {
   const opts = $('showAll').checked
     ? { acceptAllDevices: true, optionalServices: [SVC] }
+    : IOS ? { filters: [{ namePrefix: 'MS01' }], optionalServices: [SVC] }
     : { filters: [{ namePrefix: 'MS01' }, { services: [SVC] },
                   { manufacturerData: [{ companyIdentifier: 0x5258 }] }, { manufacturerData: [{ companyIdentifier: 0x5458 }] }],
         optionalServices: [SVC] };
@@ -557,12 +566,15 @@ async function connect() {
   let svc;
   try { svc = await server.getPrimaryService(SVC); }
   catch { device.gatt.disconnect(); throw new Error(NO_SECONDARY ? PLATFORM_MSG : 'SlideTag service not found on this device. Is it the right device?'); }
-  const chars = await svc.getCharacteristics();
-  const pick = (uuid, test) => chars.find(c => c.uuid === uuid && test(c)) || chars.find(test);
-  wChar = pick(WRITE, c => c.properties.write || c.properties.writeWithoutResponse);
-  nChar = pick(NOTIFY, c => c.properties.notify || c.properties.indicate);
+  // Ask by UUID first: not every browser can list characteristics or report their properties.
+  const pick = async (uuid, test) => {
+    try { return await svc.getCharacteristic(uuid); }
+    catch { return (await svc.getCharacteristics()).find(test); }
+  };
+  wChar = await pick(WRITE, c => c.properties.write || c.properties.writeWithoutResponse);
+  nChar = await pick(NOTIFY, c => c.properties.notify || c.properties.indicate);
   if (!wChar || !nChar) throw new Error('Write/notify characteristics not found');
-  if (!wChar.properties.writeWithoutResponse) $('withResp').checked = true;
+  if (wChar.properties?.writeWithoutResponse === false) $('withResp').checked = true;
   nChar.addEventListener('characteristicvaluechanged', onNotify);
   await nChar.startNotifications();
   setStatus($('bleStatus'), `Connected to ${device.name || device.id}`, 'ok');
@@ -753,8 +765,8 @@ async function downloadFirmware() {
 }
 
 async function dfuInstall({ dat, bin }, onProgress) {
-  const dev = await navigator.bluetooth.requestDevice({ filters: [{ name: 'EH-TEST-FF' }, { services: [DFU_SVC] }], optionalServices: [DFU_SVC] });
-  let lost = false, waiting = null, packet = 244;
+  const dev = await navigator.bluetooth.requestDevice({ filters: IOS ? [{ name: 'EH-TEST-FF' }] : [{ name: 'EH-TEST-FF' }, { services: [DFU_SVC] }], optionalServices: [DFU_SVC] });
+  let lost = false, waiting = null, packet = MAX_WRITE;
   dev.addEventListener('gattserverdisconnected', () => { lost = true; waiting?.rej(new Error('The tag disconnected')); });
   log(`DFU: connecting to ${dev.name}`);
   const svc = await (await dev.gatt.connect()).getPrimaryService(DFU_SVC);
@@ -773,7 +785,7 @@ async function dfuInstall({ dat, bin }, onProgress) {
     });
     reply.catch(() => {});
     try {
-      await ctrl.writeValueWithResponse(Uint8Array.from(bytes));
+      await writeChar(ctrl, Uint8Array.from(bytes), true);
       const v = await reply;
       if (v.getUint8(2) !== 1) throw new Error(`The tag refused: ${name} (code ${hex(new Uint8Array(v.buffer, v.byteOffset + 2, v.byteLength - 2))})`);
       return v;
@@ -789,7 +801,7 @@ async function dfuInstall({ dat, bin }, onProgress) {
       let why = '';
       try {
         for (let i = from; i < to; i += packet) {
-          await data.writeValueWithoutResponse(src.slice(i, Math.min(to, i + packet)));
+          await writeChar(data, src.slice(i, Math.min(to, i + packet)), false);
           if (type === 2) { onProgress(Math.min(to, i + packet) / src.length); await sleep(+$('chunkDelay').value); }
         }
       } catch (e) { why = e.message; }
@@ -910,7 +922,10 @@ $('nfcBtn').onclick = async () => {
 
 // ===== startup =====
 const problems = [];
-if (!navigator.bluetooth) problems.push('This browser has no Web Bluetooth. Use Chrome or Edge (not Safari, Firefox or any iOS browser).');
+if (!navigator.bluetooth) problems.push(IOS ? 'Safari and Chrome on iPhone and iPad have no Web Bluetooth. Try the Bluefy browser app, or use Chrome on Android or a computer.'
+  : 'This browser has no Web Bluetooth. Use Chrome or Edge (not Safari or Firefox).');
+$('chunk').value = MAX_WRITE;
+if (IOS) { $('chunkDelay').value = 15; $('pageDelay').value = 20; } // Apple drops fast unacknowledged writes instead of queueing them
 if (!window.isSecureContext) problems.push('Open the page over HTTPS or from http://localhost.');
 if (problems.length) { $('support').textContent = problems.join(' '); $('support').classList.remove('hidden'); }
 $('cdDate').value = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);

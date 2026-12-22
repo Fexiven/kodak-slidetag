@@ -18,7 +18,8 @@ Send photos to the **KODAK SlideTag** (KODAK Memory Link) e-paper tag straight f
 
 - **Chrome on Android or macOS**, or **Chrome or Edge on Windows**.
 - **Linux** needs a small BlueZ patch, see [Linux](#linux) below. **ChromeOS** doesn't work.
-- Safari, Firefox and every iOS browser have no Web Bluetooth at all.
+- **iPhone and iPad:** Safari and Chrome have no Web Bluetooth. The Bluefy browser app adds it; the page has settings for it, but this hasn't been tested on a real device yet.
+- Safari on Mac and Firefox have no Web Bluetooth.
 - Served over HTTPS or localhost. GitHub Pages already uses HTTPS.
 
 ## Usage
