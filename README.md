@@ -7,11 +7,13 @@ Send photos to the **KODAK SlideTag** (KODAK Memory Link) e-paper tag straight f
 ## Features
 
 - Show a photo now, or save it to the tag
-- Album and slideshow (multiple slots, slideshow interval)
-- Countdown and calendar modes, with a live preview of where the tag draws the number or date
+- Drag, pinch or use the slider to place and zoom the photo (up to 4×), rotate it, fill the screen or show the whole photo
+- Fill the empty space around a photo with a blurred copy or one of the tag's colours
+- Album and slideshow with up to 12 photos
+- Calendar and countdown with a choice of looks, on a plain card or your own photo, with a live preview
 - Delete one or all saved images, clear the screen to white
 - Find the tag (beep), sync the clock, reboot it
-- Six-colour E6 dithering (Floyd–Steinberg, Atkinson or none) with a preview
+- Cool tone and warm tone with the palettes of the Memory Link app, plus high contrast and flat, with a preview in the tag's six colours. The app's own dithering may differ a little.
 - Raw command console and protocol log for debugging
 
 ## Requirements
@@ -24,15 +26,15 @@ Send photos to the **KODAK SlideTag** (KODAK Memory Link) e-paper tag straight f
 
 ## Usage
 
-1. Open the page and choose one or more photos.
-2. Choose what the tag should do: show a photo, album, slideshow, countdown or calendar.
+1. Open the page and choose what the tag should show: photo, album, slideshow, calendar or countdown.
+2. Select your photos and place them. Calendar and countdown also work without a photo.
 3. Press the button on the SlideTag to wake it, then click **Connect and send** and choose the tag (it advertises as `MS01…`).
 
-Deleting photos, clearing the screen, troubleshooting options and the log are under **Tag settings and help**.
+Deleting photos and clearing the screen are under **Tag settings**. Connection options and the log are under **Troubleshooting**.
 
 ## Firmware update
 
-**Tag settings and help → Firmware update** downloads the latest official firmware from the Memory Link server, checks it, and installs it over Bluetooth (Nordic Secure DFU).
+**Tag settings → Firmware update** downloads the latest official firmware from the Memory Link server, checks it, and installs it over Bluetooth (Nordic Secure DFU).
 
 - **At your own risk.** An interrupted or failed update could leave the tag unusable. Keep the tag close and the page open.
 - Unlink the tag from Apple Find My or Google Find Hub first, and make sure its battery is above 20%.
