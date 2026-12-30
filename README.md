@@ -10,6 +10,8 @@ Send photos to the **KODAK SlideTag** (KODAK Memory Link) e-paper tag straight f
 - Drag, pinch or use the slider to place and zoom the photo (up to 4×), rotate it, fill the screen or show the whole photo
 - Fill the empty space around a photo with a blurred copy or one of the tag's colours
 - Album and slideshow with up to 12 photos
+- To-do list with up to 5 tasks, QR code for a link, and name badge
+- Date stamp on photos
 - Calendar and countdown with a choice of looks, on a plain card or your own photo, with a live preview
 - Delete one or all saved images, clear the screen to white
 - Find the tag (beep), sync the clock, reboot it
@@ -26,8 +28,8 @@ Send photos to the **KODAK SlideTag** (KODAK Memory Link) e-paper tag straight f
 
 ## Usage
 
-1. Open the page and choose what the tag should show: photo, album, slideshow, calendar or countdown.
-2. Select your photos and place them. Calendar and countdown also work without a photo.
+1. Open the page and choose what the tag should show: photo, album, slideshow, calendar, countdown, to-do list, QR code or name badge.
+2. Select your photos and place them, or fill in the card. The cards need no photo.
 3. Press the button on the SlideTag to wake it, then click **Connect and send** and choose the tag (it advertises as `MS01…`).
 
 Deleting photos and clearing the screen are under **Tag settings**. Connection options and the log are under **Troubleshooting**.
@@ -36,6 +38,8 @@ Deleting photos and clearing the screen are under **Tag settings**. Connection o
 
 **Tag settings → Firmware update** downloads the latest official firmware from the Memory Link server, checks it, and installs it over Bluetooth (Nordic Secure DFU).
 
+- The tag only tells its version in its Bluetooth adverts, which many browsers keep from the page. The page then asks which version you have; the Memory Link app shows it.
+- Up to 1.0.28, you switch the tag off with 5 presses of its button and on again with one. From 1.0.29 on, it restarts in update mode by itself.
 - **At your own risk.** An interrupted or failed update could leave the tag unusable. Keep the tag close and the page open.
 - Unlink the tag from Apple Find My or Google Find Hub first, and make sure its battery is above 20%.
 - The page may offer a version that Kodak has switched off in its own app. It says so when that's the case.
